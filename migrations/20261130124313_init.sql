@@ -1,14 +1,14 @@
 -- Add migration script here
 CREATE TABLE users(
     id UUID PRIMARY KEY DEFAULT uuidv7(),
-    usernameVARCHAR(64) NOT NULL UNIQUE,
+    username VARCHAR(64) NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE TABLE posts(
     id UUID PRIMARY KEY DEFAULT uuidv7(),
-    titleVARCHAR(255) NOT NULL,
-    slugVARCHAR(255) NOT NULL UNIQUE,
+    title VARCHAR(255) NOT NULL,
+    slug VARCHAR(255) NOT NULL UNIQUE,
     summary TEXT NOT NULL,
     content_md TEXT NOT NULL,
     content_html TEXT NOT NULL,
