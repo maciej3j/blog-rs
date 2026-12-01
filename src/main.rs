@@ -72,7 +72,7 @@ async fn sync_post(
         .get("X-Sync-Token")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    if token != cfg.app_sync_token {
+    if token != cfg.sync_token {
         return Err(AppError::Unauthorized);
     }
     let parsed = markdown::parse_markdown_file(&body).map_err(AppError::BadRequest)?;
