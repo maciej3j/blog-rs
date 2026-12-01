@@ -1,10 +1,14 @@
-use actix_web::{App, HttpResponse, HttpServer, get};
+use actix_web::{App, HttpRequest, HttpResponse, HttpServer, Responder, get, post, web};
 use askama::Template;
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use tracing_actix_web::TracingLogger;
 use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
-use crate::{config::AppConfig, errors::AppError, models::Post};
+use crate::{
+    config::AppConfig,
+    errors::AppError::{self},
+    models::Post,
+};
 
 mod config;
 mod errors;
@@ -16,6 +20,30 @@ use actix_files as fs;
 #[template(path = "index.html")]
 struct IndexTemplate {
     posts: Vec<Post>,
+}
+
+#[derive(Template)]
+#[template(path = "post.html")]
+struct PostTemplate {
+    post: Post,
+}
+
+#[actix_web::get("/posts/{slug}")]
+async fn post_detail(
+    pool: actix_web::web::Data<PgPool>,
+    slug: actix_web::web::Path<String>,
+) -> Result<impl actix_web::Responder, AppError> {
+    let post = sqlx::query_as::<_, Post>(
+        "SELECT id, title, slug, summary, content_md, content_html, published, created_at, updated_at
+        FROM posts
+        WHERE slug = $1 AND published = TRUE",
+    ).bind(slug.into_inner())
+    .fetch_one(pool.get_ref()).await?;
+
+    let html = PostTemplate { post }.render()?;
+    Ok(actix_web::HttpResponse::Ok()
+        .content_type("text/html; charsest=utf-8")
+        .body(html))
 }
 
 #[get("/")]
@@ -30,6 +58,46 @@ async fn index(pool: actix_web::web::Data<PgPool>) -> Result<impl actix_web::Res
     Ok(HttpResponse::Ok()
         .content_type("text/html; charset=utf-8")
         .body(html))
+}
+
+#[post("/api/sync")]
+async fn sync_post(
+    req: HttpRequest,
+    cfg: web::Data<AppConfig>,
+    pool: web::Data<PgPool>,
+    body: String,
+) -> Result<impl Responder, AppError> {
+    let token = req
+        .headers()
+        .get("X-Sync-Token")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if token != cfg.app_sync_token {
+        return Err(AppError::Unauthorized);
+    }
+    let parsed = markdown::parse_markdown_file(&body).map_err(AppError::BadRequest)?;
+    sqlx::query(
+        "INSERT INTO posts (title, slug, summary, content_md, content_html, published)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        ON CONFLICT (slug) DO UPDATE SET
+        title = EXCLUDED.title,
+        summary = EXCLUDED.summary,
+        content_md = EXCLUDED.content_md,
+        content_html = EXCLUDED.content_html,
+        published = EXCLUDED.published,
+        updated_at = NOW()",
+    )
+    .bind(&parsed.title)
+    .bind(&parsed.slug)
+    .bind(&parsed.summary)
+    .bind(&parsed.content_md)
+    .bind(&parsed.content_html)
+    .bind(parsed.published)
+    .execute(pool.get_ref())
+    .await?;
+
+    tracing::info!(slug = %parsed.slug, "Synchronized Markdown file");
+    Ok(HttpResponse::Ok().body(format!("Synchronized: {}", parsed.slug)))
 }
 
 #[actix_web::main]
@@ -66,6 +134,8 @@ async fn main() -> std::io::Result<()> {
             .app_data(pool_data.clone())
             .service(fs::Files::new("/static", "./static"))
             .service(index)
+            .service(post_detail)
+            .service(sync_post)
     })
     .bind(&bind_addr)?
     .run()

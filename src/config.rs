@@ -6,6 +6,7 @@ pub struct AppConfig {
     pub port: u16,
     pub database_url: String,
     pub jwt_secret: String,
+    pub app_sync_token: String
 }
 
 impl AppConfig {
